@@ -16,7 +16,7 @@
 
 local({
 
-  .AUCTUS_ENGINE_VERSION <- "2.3.4"
+  .AUCTUS_ENGINE_VERSION <- "2.3.5"
 .AUCTUS_SCHEMA_VERSION <- "2.3"
 
 .auctus_packages <- c(
@@ -2939,6 +2939,14 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
   list(width = min(40, max(14, width)), height = min(30, max(5.2, height)))
 }
 
+.forest_left_gap_mm <- function(left_col_count, study_chars, has_subgroup = FALSE) {
+  base_gap <- if (isTRUE(has_subgroup)) 46 else 26
+  extra_cols <- max(0, as.numeric(left_col_count) - 3)
+  extra_chars <- max(0, as.numeric(study_chars) - 16)
+  reduction <- extra_cols * 11 + extra_chars * (if (isTRUE(has_subgroup)) 1.4 else 1.0)
+  paste0(max(12L, as.integer(round(base_gap - reduction))), "mm")
+}
+
 .write_plot_pair <- function(draw, png_path, pdf_path, width, height, res = 300L) {
   dir.create(dirname(png_path), recursive = TRUE, showWarnings = FALSE)
   render <- function(open_device) {
@@ -3115,6 +3123,12 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
     c(treat1, treat2, analysis$effect_measure), n_subgroups,
     atomic_columns = length(atomic$leftcols) - 1L
   )
+  colgap_forest_left <- .forest_left_gap_mm(
+    length(atomic$leftcols),
+    .plot_max_chars(canonical$study_label),
+    has_subgroup = !is.null(subgroup_name) && n_subgroups >= 2L
+  )
+  dims$width <- min(40, dims$width + 1.5)
   heading_font_size <- if (max(nchar(c(treat1, treat2)), na.rm = TRUE) > 70L) {
     6.25
   } else if (max(nchar(c(treat1, treat2)), na.rm = TRUE) > 48L) {
@@ -3182,10 +3196,10 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
     col.predict = "#C00000",
     col.predict.lines = "black",
     spacing = if (nrow(canonical) > 25L) 0.9 else 1.05,
-    plotwidth = "6cm",
+    plotwidth = "8cm",
     colgap = "3mm",
     colgap.left = "2mm",
-    colgap.forest.left = "10mm",
+    colgap.forest.left = colgap_forest_left,
     colgap.forest.right = "5mm",
     smlab = ""
   )
@@ -3307,6 +3321,10 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
     list(add_data$Studies, add_data$Participants, add_data$Pscore),
     c("Treatment", "Studies", "Participants", "P-score", analysis$effect_measure)
   )
+  colgap_forest_left <- .forest_left_gap_mm(
+    4L, .plot_max_chars(treatments), has_subgroup = FALSE
+  )
+  dims$width <- min(40, dims$width + 1.5)
   forest_args <- list(
     x = model,
     pooled = "random",
@@ -3329,9 +3347,9 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
     col.square.lines = "black",
     col.diamond = "black",
     col.diamond.lines = "black",
-    plotwidth = "6cm",
+    plotwidth = "8cm",
     colgap = "3mm",
-    colgap.forest.left = "10mm",
+    colgap.forest.left = colgap_forest_left,
     colgap.forest.right = "5mm",
     smlab = ""
   )
@@ -3376,6 +3394,27 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
       list(dat$mean, dat$sd, dat$sample),
     c(leftlabs, measure), n_subgroups
   )
+  weight_label <- "Weight"
+  weight_footnote <- NULL
+  if (!.model_has_random_weights(display_model)) {
+    approximate <- .approximate_iv_weight_percent(display_model$seTE, display_model$tau2)
+    if (length(approximate) && all(is.finite(approximate))) {
+      if (is.null(display_model$data)) {
+        display_model$data <- data.frame(row.names = seq_along(approximate))
+      }
+      display_model$data$.weight_display <- paste0(.format_number(approximate, 1), "%")
+      display_model$w.random <- approximate
+      weight_label <- "Weight*"
+      weight_footnote <- .GLMM_WEIGHT_FOOTNOTE
+      dims$height <- dims$height + 0.35
+    }
+  }
+  colgap_forest_left <- .forest_left_gap_mm(
+    length(leftcols),
+    .plot_max_chars(dat$study_label),
+    has_subgroup = !is.null(subgroup_name)
+  )
+  dims$width <- min(40, dims$width + 1.5)
   prediction_available <- nrow(dat) >= 5L &&
     any(is.finite(c(display_model$lower.predict, display_model$upper.predict)))
   forest_args <- list(
@@ -3385,22 +3424,48 @@ convert_legacy_workbook <- function(file_path = file.choose(), output_path = NUL
     print.subgroup.name = !is.null(subgroup_name),
     test.subgroup.random = !is.null(subgroup_name),
     leftcols = leftcols, leftlabs = leftlabs,
-    rightcols = c("effect", "ci", "w.random"),
-    rightlabs = c(measure, "95% CI", "Weight"),
+    rightcols = c("effect", "ci", if (is.null(weight_footnote)) "w.random" else ".weight_display"),
+    rightlabs = c(measure, "95% CI", weight_label),
     digits = 2, digits.weight = 1,
     col.square = "black", col.square.lines = "black",
     col.diamond = "black", col.diamond.lines = "black",
     col.predict = "#C00000", col.predict.lines = "black",
     spacing = if (nrow(dat) > 25L) 0.9 else 1.05,
-    plotwidth = "6cm", colgap = "3mm",
-    colgap.forest.left = "10mm", colgap.forest.right = "5mm", smlab = ""
+    plotwidth = "8cm", colgap = "3mm",
+    colgap.forest.left = colgap_forest_left, colgap.forest.right = "5mm", smlab = ""
   )
+  if (analysis$outcome_type == "proportion") {
+    ci_vals <- c(
+      stats::plogis(display_model$lower),
+      stats::plogis(display_model$upper),
+      if (prediction_available) c(
+        stats::plogis(display_model$lower.predict),
+        stats::plogis(display_model$upper.predict)
+      )
+    )
+    ci_vals <- ci_vals[is.finite(ci_vals)]
+    if (length(ci_vals)) {
+      ticks <- pretty(range(ci_vals), n = 5L)
+      ticks <- ticks[ticks >= 0 & ticks <= 1]
+      if (length(ticks) >= 3L) {
+        forest_args$xlim <- range(ticks)
+        forest_args$at <- ticks
+      }
+    }
+  }
   draw <- function() {
     do.call(meta::forest, forest_args)
     grid::grid.text(
       title, x = grid::unit(0.5, "npc"), y = grid::unit(0.985, "npc"),
       gp = grid::gpar(fontfamily = "sans", fontsize = 12, fontface = "bold")
     )
+    if (!is.null(weight_footnote)) {
+      grid::grid.text(
+        weight_footnote, x = grid::unit(0.02, "npc"), y = grid::unit(0.02, "npc"),
+        just = c("left", "bottom"),
+        gp = grid::gpar(fontfamily = "sans", fontsize = 7.5, col = "grey25")
+      )
+    }
   }
   base <- file.path(output_dir, basename)
   .write_plot_pair(draw, paste0(base, ".png"), paste0(base, ".pdf"),

@@ -963,3 +963,17 @@ testthat::test_that("diagnostic SROC plot is written with legend inputs finite",
   beta <- as.numeric(model$coefficients)
   testthat::expect_true(is.finite(exp(beta[[1L]] - beta[[2L]])))
 })
+
+testthat::test_that("forest left gap scales with left columns and subgroup and renders proportion plots", {
+  testthat::expect_identical(.forest_left_gap_mm(3L, 16L, has_subgroup = TRUE), "46mm")
+  testthat::expect_identical(.forest_left_gap_mm(3L, 16L, has_subgroup = FALSE), "26mm")
+  testthat::expect_identical(.forest_left_gap_mm(7L, 20L, has_subgroup = TRUE), "12mm")
+
+  path <- tempfile(fileext = ".xlsx")
+  make_v2_fixture(path, active = "proportion")
+  output <- tempfile("prop_forest_")
+  result <- run_auctus_meta(path, output_dir = output, run_mode = "strict")
+  files <- list.files(output, pattern = "^forest_.*\\.(png|pdf)$", recursive = TRUE)
+  testthat::expect_true(all(c("forest_overall.png", "forest_overall.pdf") %in% basename(files)))
+  testthat::expect_true(any(grepl("^forest_subgroup_.*\\.png$", basename(files))))
+})
